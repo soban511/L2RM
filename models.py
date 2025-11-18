@@ -390,7 +390,9 @@ class EncoderSimilarity(nn.Module):
         #sim_all = []
         n_image = img_emb.size(0)
         n_caption = cap_emb.size(0)
-        sim_all = torch.zeros(n_caption,n_image).cuda()
+        # Use same device as input tensors
+        device = img_emb.device
+        sim_all = torch.zeros(n_caption, n_image, device=device)
         # get enhanced global images by self-attention
         img_ave = torch.mean(img_emb, 1)
         img_glo = self.v_global_w(img_emb, img_ave)
@@ -567,8 +569,7 @@ class RCE(nn.Module):
 
     def forward(self, scores):
         eps = 1e-7
-        mask = torch.eye(scores.shape[0])+eps
-        mask = mask.cuda()
+        mask = torch.eye(scores.shape[0], device=scores.device) + eps
         scores = (scores / self.tau).exp()
         i2t = scores / (scores.sum(1, keepdim=True))
         t2i = scores.t() / (scores.t().sum(1, keepdim=True))
@@ -806,7 +807,7 @@ class SGRAF(nn.Module):
                 p = np.ones(cost.shape[0]) / cost.shape[0]
                 q = np.ones(cost.shape[1]) / cost.shape[1]
                 pi = self.partial_ot(torch.tensor(p), torch.Tensor(q), cost, s = rho_value, reg = reg_value)
-                pi = torch.tensor(pi).cuda()
+                pi = torch.tensor(pi, device=sims.device)
             loss = self.Soft_InfoNCE_criterion(sims,pi)
 
         elif method == 'RCE':
@@ -821,7 +822,7 @@ class SGRAF(nn.Module):
                 p = np.ones(cost.shape[0]) / cost.shape[0]
                 q = np.ones(cost.shape[1]) / cost.shape[1]
                 pi = self.partial_ot(torch.tensor(p), torch.Tensor(q), cost, s = rho_value, reg = reg_value)
-                pi = torch.tensor(pi).cuda()
+                pi = torch.tensor(pi, device=sims.device)
             loss = self.KLdiv_criterion(sims, pi)
 
         elif method == 'Sym_KLDIV':
@@ -832,7 +833,7 @@ class SGRAF(nn.Module):
                 p = np.ones(cost.shape[0]) / cost.shape[0]
                 q = np.ones(cost.shape[1]) / cost.shape[1]
                 pi = self.partial_ot(torch.tensor(p), torch.Tensor(q), cost, s= rho_value, reg = reg_value)
-                pi = torch.tensor(pi).cuda()
+                pi = torch.tensor(pi, device=sims.device)
             loss = self.SKL_criterion(sims, pi)
 
         elif method == 'JS_DiV':
@@ -843,7 +844,7 @@ class SGRAF(nn.Module):
                 p = np.ones(cost.shape[0]) / cost.shape[0]
                 q = np.ones(cost.shape[1]) / cost.shape[1]
                 pi = self.partial_ot(torch.tensor(p), torch.Tensor(q), cost, s= rho_value, reg = reg_value)
-                pi = torch.tensor(pi).cuda()
+                pi = torch.tensor(pi, device=sims.device)
             loss = self.JS_criterion(sims, pi)
 
         else:

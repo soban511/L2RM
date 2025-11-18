@@ -15,6 +15,9 @@ from data import get_dataset, get_loader
 def encode_data(model, data_loader, log_step=10, logging=print):
     """Encode all images and captions loadable by `data_loader`
     """
+    # Get device from model
+    device = next(model.parameters()).device
+    
     batch_time = AverageMeter("batch", ":6.3f")
     data_time = AverageMeter("data", ":6.3f")
     progress = ProgressMeter(len(data_loader), [batch_time, data_time], prefix="Encode")
@@ -35,7 +38,7 @@ def encode_data(model, data_loader, log_step=10, logging=print):
     for i, (images, captions, lengths, ids) in enumerate(data_loader):
         data_time.update(time.time() - end)
         # image_ids.extend(img_ids)
-        images, captions = images.cuda(), captions.cuda()
+        images, captions = images.to(device), captions.to(device)
         # compute the embeddings
         with torch.no_grad():
             #img_emb, cap_emb, cap_len = model.module.forward_emb(images, captions, lengths)
@@ -47,8 +50,9 @@ def encode_data(model, data_loader, log_step=10, logging=print):
             cap_embs = np.zeros((len(data_loader.dataset), max_n_word, cap_emb.size(2)))
             cap_lens = [0] * len(data_loader.dataset)
         # cache embeddings
-        img_embs[ids] = img_emb.data.cpu().numpy().copy()
-        cap_embs[ids, : max(lengths), :] = cap_emb.data.cpu().numpy().copy()
+        for idx, id_val in enumerate(ids):
+            img_embs[id_val] = img_emb[idx].data.cpu().numpy().copy()
+            cap_embs[id_val, : lengths[idx], :] = cap_emb[idx, :lengths[idx], :].data.cpu().numpy().copy()
 
         for j, nid in enumerate(ids):
             cap_lens[nid] = cap_len[j]
@@ -65,25 +69,45 @@ def encode_data(model, data_loader, log_step=10, logging=print):
     return img_embs, cap_embs, cap_lens
 
 
-def evaluation(model_path=None, data_path=None, split='dev', fold5=False):
-
+def evaluation(model_path=None, data_path=None, vocab_path=None, split='dev', fold5=False, test_size=None):
+    """
+    Evaluate models on test/dev data
+    
+    Args:
+        test_size: Number of images to test on (None for full dataset)
+                   For Flickr30K: 1 image = 5 captions
+                   Example: test_size=100 will test on 100 images (500 captions)
+    """
     module_names = ['SAF', 'SGR', 'SGRAF']
 
+    # Check if CUDA is available
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    print(f"Using device: {device}")
+    
     sims_list = []
     for path in model_path:
         # load model and options
-        checkpoint = torch.load(path)
+        checkpoint = torch.load(path, map_location=device)
         opt = checkpoint['opt']
         save_epoch = checkpoint['epoch']
         print(opt)
-        # if data_path is not None:
-        #     opt.data_path = data_path
-        # else:
+        
+        # Override paths if provided
+        if data_path is not None:
+            opt.data_path = data_path
+        if vocab_path is not None:
+            opt.vocab_path = vocab_path
 
         # load vocabulary used by the model
         vocab = deserialize_vocab(os.path.join(opt.vocab_path, '%s_vocab.json' % opt.data_name))
         vocab.add_word('<mask>')
         opt.vocab_size = len(vocab)
+        
+        # Add missing attributes with default values if not present
+        if not hasattr(opt, 'reg'):
+            opt.reg = 0.07
+        if not hasattr(opt, 'rho'):
+            opt.rho = 0.1
 
         try:
             # construct model
@@ -98,7 +122,7 @@ def evaluation(model_path=None, data_path=None, split='dev', fold5=False):
 
             # load model state
             model.load_state_dict(checkpoint['net'])
-        model = model.cuda()
+        model = model.to(device)
 
         print('Loading dataset')
         if opt.data_name == "cc152k_precomp":
@@ -107,13 +131,28 @@ def evaluation(model_path=None, data_path=None, split='dev', fold5=False):
             )
         else:
             captions, images = get_dataset(opt.data_path, opt.data_name, split, vocab)
+        
+        # *** LIMIT TEST SIZE HERE - Change test_size value to test on subset ***
+        if test_size is not None:
+            # Detect image-to-caption ratio from actual data
+            if len(captions) == images.shape[0]:
+                img_div = 1  # 1:1 mapping
+            else:
+                img_div = len(captions) // images.shape[0]  # Multiple captions per image
+            
+            num_captions = test_size * img_div
+            print(f"*** LIMITING TEST SIZE: {test_size} images ({num_captions} captions) ***")
+            captions = captions[:num_captions]
+            images = images[:test_size]
+        
         data_loader = get_loader(captions, images, split, opt.batch_size, opt.workers)
 
         print("=> loaded checkpoint_epoch {}".format(save_epoch))
 
         print('Computing results...')
         img_embs, cap_embs, cap_lens = encode_data(model, data_loader)
-        img_div = 1 if 'cc152k' in opt.data_name else 5# int(cap_embs.shape[0] / img_embs.shape[0])
+        # Detect actual image-to-caption ratio from embeddings
+        img_div = cap_embs.shape[0] // img_embs.shape[0]
         print('Images: %d, Captions: %d' %
               (img_embs.shape[0] / img_div, cap_embs.shape[0]))
 
@@ -370,15 +409,22 @@ def evalrank_SGRAF(model_path_SGR, model_path_SAF, data_path=None, vocab_path=No
         print("Average t2i Recall: %.1f" % mean_t2i)
         print("Text to image: %.1f %.1f %.1f %.1f %.1f" % mean_metrics[5:10])
 
-def evalrank(model_path, data_path=None, vocab_path=None, split="dev", fold5=False):
+def evalrank(model_path, data_path=None, vocab_path=None, split="dev", fold5=False, test_size=None):
     """
     Evaluate a trained model on either dev or test. If `fold5=True`, 5 fold
     cross-validation is done (only for MSCOCO). Otherwise, the full data is
     used for evaluation.
+    
+    Args:
+        test_size: Number of images to test on (None for full dataset)
     """
 
+    # Check if CUDA is available
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    print(f"Using device: {device}")
+    
     # load model and options
-    checkpoint = torch.load(model_path)
+    checkpoint = torch.load(model_path, map_location=device)
     opt = checkpoint["opt"]
 
     print("training epoch: ", checkpoint["epoch"])
@@ -398,6 +444,12 @@ def evalrank(model_path, data_path=None, vocab_path=None, split="dev", fold5=Fal
     vocab = deserialize_vocab(os.path.join(opt.vocab_path, '%s_vocab.json' % opt.data_name))
     vocab.add_word('<mask>')
     opt.vocab_size = len(vocab)
+    
+    # Add missing attributes with default values if not present
+    if not hasattr(opt, 'reg'):
+        opt.reg = 0.07
+    if not hasattr(opt, 'rho'):
+        opt.rho = 0.1
 
     try:
         # construct model
@@ -412,7 +464,7 @@ def evalrank(model_path, data_path=None, vocab_path=None, split="dev", fold5=Fal
 
         # load model state
         net.load_state_dict(checkpoint['net'])
-    net = net.cuda()
+    net = net.to(device)
 
     print('Loading dataset')
     if opt.data_name == "cc152k_precomp":
@@ -421,6 +473,26 @@ def evalrank(model_path, data_path=None, vocab_path=None, split="dev", fold5=Fal
         )
     else:
         captions, images = get_dataset(opt.data_path, opt.data_name, split, vocab)
+    
+    # *** LIMIT TEST SIZE HERE ***
+    if test_size is not None:
+        # Detect image-to-caption ratio from actual data
+        if len(captions) == images.shape[0]:
+            per_captions = 1  # 1:1 mapping
+        else:
+            per_captions = len(captions) // images.shape[0]  # Multiple captions per image
+        
+        num_captions = test_size * per_captions
+        print(f"*** LIMITING TEST SIZE: {test_size} images ({num_captions} captions) ***")
+        captions = captions[:num_captions]
+        images = images[:test_size]
+    else:
+        # Detect ratio for full dataset
+        if len(captions) == images.shape[0]:
+            per_captions = 1
+        else:
+            per_captions = len(captions) // images.shape[0]
+    
     data_loader = get_loader(captions, images, split, opt.batch_size, opt.workers)
 
     print("Computing results...")
@@ -511,6 +583,9 @@ def evalrank(model_path, data_path=None, vocab_path=None, split="dev", fold5=Fal
         print("Text to image: %.1f %.1f %.1f %.1f %.1f" % mean_metrics[5:10])
 
 def shard_attn_scores(net, img_embs, cap_embs, cap_lens, opt, shard_size=1000):
+    # Get device from model
+    device = next(net.parameters()).device
+    
     n_im_shard = (len(img_embs) - 1) // shard_size + 1
     n_cap_shard = (len(cap_embs) - 1) // shard_size + 1
     net.eval()
@@ -521,8 +596,8 @@ def shard_attn_scores(net, img_embs, cap_embs, cap_lens, opt, shard_size=1000):
             ca_start, ca_end = shard_size * j, min(shard_size * (j + 1), len(cap_embs))
 
             with torch.no_grad():
-                im = torch.from_numpy(img_embs[im_start:im_end]).float().cuda()
-                ca = torch.from_numpy(cap_embs[ca_start:ca_end]).float().cuda()
+                im = torch.from_numpy(img_embs[im_start:im_end]).float().to(device)
+                ca = torch.from_numpy(cap_embs[ca_start:ca_end]).float().to(device)
                 l = cap_lens[ca_start:ca_end]
                 sim, _ = net.forward_sim(im, ca, l)
 

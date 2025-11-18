@@ -1,0 +1,58 @@
+# L2RM - Learning to Rematch Mismatched Pairs
+# Requirements for Cross-Modal Retrieval
+
+# Core Dependencies
+python>=3.8
+torch>=1.12.0
+numpy>=1.19.0
+scikit-learn>=0.24.0
+
+# Natural Language Processing
+nltk>=3.6.0
+
+# Optimal Transport
+POT>=0.8.0
+
+# For Training (Optional - Not needed for testing)
+# pomegranate requires specific versions and manual installation
+# See installation instructions below
+# Cython==0.29
+# scipy>=1.7.0
+# networkx>=2.6.0
+# joblib>=1.0.0
+# tensorboardX>=2.4.0
+# prefetch-generator>=1.0.1
+
+# ============================================
+# INSTALLATION INSTRUCTIONS
+# ============================================
+
+# For Testing Only (Minimal Setup):
+# pip install torch numpy nltk scikit-learn POT
+
+# After installation, download NLTK punkt tokenizer:
+# python -c "import nltk; nltk.download('punkt')"
+
+# For Training (Full Setup):
+# 1. Install Cython first:
+#    pip install Cython==0.29
+# 
+# 2. Install pomegranate dependencies:
+#    pip install scipy networkx joblib
+#
+# 3. Install pomegranate from source:
+#    git clone https://github.com/rayleizhu/pomegranate.git
+#    cd pomegranate
+#    python setup.py build
+#    python setup.py install
+#
+# 4. Install remaining packages:
+#    pip install tensorboardX prefetch-generator
+
+# ============================================
+# NOTES
+# ============================================
+# - pomegranate is only needed for training (BMM model)
+# - tensorboardX is only needed for training (logging)
+# - prefetch-generator is only needed for training (data loading optimization)
+# - For testing pre-trained models, only the core dependencies are needed
